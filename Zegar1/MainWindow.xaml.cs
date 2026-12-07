@@ -1,18 +1,22 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Threading;
-using System.Text.Json;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+using Zegar;
 
 namespace Zegar1
 {
     public partial class MainWindow : Window
     {
         DispatcherTimer timer = new DispatcherTimer();
-        HttpClient klient = new HttpClient();
+        OpenMeteoService serwis = new OpenMeteoService();
 
         public MainWindow()
         {
@@ -43,74 +47,109 @@ namespace Zegar1
 
         }
 
-        private async void WarszawaButton_Click(object sender, RoutedEventArgs e)
+        // Przycisk Szukaj
+        private async void SzukajButton_Click(object sender, RoutedEventArgs e)
         {
-            string adres = "https://api.open-meteo.com/v1/forecast?latitude=52.23&longitude=21.01&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,apparent_temperature";
-            await PobierzPogode(adres, "Warszawa");
+            await Szukaj();
         }
 
-        private async void GdanskButton_Click(object sender, RoutedEventArgs e)
+        // DODATKOWE ZADANIE: Skrot (Enter w polu tekstowym)
+        private async void MiastoBox_KeyDown(object sender, KeyEventArgs e)
         {
-            string adres = "https://api.open-meteo.com/v1/forecast?latitude=54.35&longitude=18.65&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code,apparent_temperature";
-            await PobierzPogode(adres, "Gdansk");
+            if (e.Key == Key.Enter)
+            {
+                await Szukaj();
+            }
         }
-        private async Task PobierzPogode(string adres, string miasto)
+
+        private async Task Szukaj()
         {
-            MiastoText.Text = "";
-            TemperaturaText.Text = "";
-            WiatrText.Text = "";
-            OpisText.Text = "";
-            StatusText.Text = "Pobieram...";
-            OdczuwalnaText.Text = "";
-            WynikPanel.Background = Brushes.Transparent;
+            WyczyscWynik();
+            MiastaList.ItemsSource = null;
+
+            string nazwa = MiastoBox.Text.Trim();
+
+            if (nazwa == "")
+            {
+                OpisText.Text = "Wpisz nazwę miasta";
+                return;
+            }
 
             try
             {
-                string json = await klient.GetStringAsync(adres);
+                List<Miejscowosc> lista = await serwis.SzukajMiast(nazwa);
+
+                if (lista.Count == 0)
+                {
+                    OpisText.Text = "Nie znaleziono miasta";
+                }
+                else
+                {
+                    MiastaList.ItemsSource = lista;
+                }
+            }
+            catch (Exception)
+            {
+                OpisText.Text = "Nie udało się pobrać pogody";
+            }
+        }
+
+        // Wybor miejscowosci z listy
+        private async void MiastaList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            Miejscowosc wybrana = MiastaList.SelectedItem as Miejscowosc;
+
+            if (wybrana == null)
+            {
+                return;
+            }
+
+            await PokazPogode(wybrana);
+        }
+
+        private async Task PokazPogode(Miejscowosc miejscowosc)
+        {
+            WyczyscWynik();
+            StatusText.Text = "Pobieram...";
+
+            try
+            {
+                Pogoda pogoda = await serwis.PobierzPogode(miejscowosc.Szerokosc, miejscowosc.Dlugosc);
                 CultureInfo pl = new CultureInfo("pl-PL");
 
-                using (JsonDocument dokument = JsonDocument.Parse(json)) {
+                MiastoText.Text = miejscowosc.Nazwa;
+                TemperaturaText.Text = "Temperatura: " + pogoda.Temperatura.ToString("0.0", pl) + " °C";
+                OdczuwalnaText.Text = "Odczuwalna: " + pogoda.Odczuwalna.ToString("0.0", pl) + " °C";
+                WiatrText.Text = "Wiatr: " + pogoda.Wiatr.ToString("0.0", pl) + " km/h";
+                OpisText.Text = "Pogoda: " + OpisPogody(pogoda.Kod);
 
-                    JsonElement current = dokument.RootElement.GetProperty("current");
-
-                    double temperatura = current.GetProperty("temperature_2m").GetDouble();
-                    double wiatr = current.GetProperty("wind_speed_10m").GetDouble();
-                    int kod = current.GetProperty("weather_code").GetInt32();
-                    double odczuwalna = current.GetProperty("apparent_temperature").GetDouble();
-
-                    MiastoText.Text = miasto;
-                    TemperaturaText.Text = "Temperatura: " + temperatura.ToString("0.0", pl) + "C";
-                     WiatrText.Text = "Wiatr: " + wiatr.ToString("0.0", pl) + "km/h";
-                    OpisText.Text = "Pogoda: " + OpisPogody(kod);
-                    OdczuwalnaText.Text = "Odczuwalna: " + odczuwalna.ToString("0.0", pl) + " °C";
-
-                    if (temperatura < 0)
-                    {
-                        WynikPanel.Background = Brushes.RoyalBlue;
-                    }
-                    else if (temperatura > 25)
-                    {
-                        WynikPanel.Background = Brushes.DarkOrange;
-                    }
-                    else
-                    {
-                        WynikPanel.Background = Brushes.Transparent;
-                    }
-
+                if (pogoda.Temperatura < 0)
+                {
+                    WynikPanel.Background = Brushes.RoyalBlue;
+                }
+                else if (pogoda.Temperatura > 25)
+                {
+                    WynikPanel.Background = Brushes.DarkOrange;
                 }
 
                 StatusText.Text = "Pobrano o " + DateTime.Now.ToString("HH:mm:ss");
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                MiastoText.Text = "";
-                TemperaturaText.Text = "";
-                WiatrText.Text = "";
+                WyczyscWynik();
                 OpisText.Text = "Nie udało się pobrać pogody";
-                StatusText.Text = "";
-                OdczuwalnaText.Text = "";
-                WynikPanel.Background = Brushes.Transparent;
             }
+        }
+
+        private void WyczyscWynik()
+        {
+            MiastoText.Text = "";
+            TemperaturaText.Text = "";
+            OdczuwalnaText.Text = "";
+            WiatrText.Text = "";
+            OpisText.Text = "";
+            StatusText.Text = "";
+            WynikPanel.Background = Brushes.Transparent;
         }
         private string OpisPogody(int kod)
         {
